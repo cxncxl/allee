@@ -73,3 +73,16 @@ allee index model uninstall qwen3-embedding:8b
 ```
 
 Allee supports `qwen3-embedding:0.6b`, `qwen3-embedding:8b`, and `nomic-embed-text`. Installation adds the model to Ollama. Selection is stored per project in `.allee/model.json`. Add `.allee/` to your project's ignore file. Uninstall removes a model from the local Ollama installation, which may be shared by projects. If you remove the selected model, reinstall it or select another installed model.
+
+## Build and verify the registry index
+
+Set `indexPath` on the engine to enable indexing. Relative paths resolve from the engine file. Put the index in an ignored directory such as `.allee/`. Run the commands from the same project directory where you selected the model.
+
+```sh
+allee index refresh -engine ./fixtures/engine.ts
+allee index verify -engine ./fixtures/engine.ts
+```
+
+Refresh generates local embeddings from the names, IDs, and descriptions in the recipe and state registry. Verify reads the companion `.lock` file and exits nonzero if the index is missing, its contents or registry metadata changed, or the selected model changed. It checks the installed model digest through Ollama without generating embeddings.
+
+The proof-of-concept search will use an exact cosine-similarity scan of the local JSON index. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.

@@ -10,7 +10,7 @@ const models = [
   "nomic-embed-text:latest",
 ];
 
-async function readSelection(directory) {
+export async function readSelection(directory) {
   try {
     const { model } = JSON.parse(
       await readFile(join(directory, "model.json"), "utf8"),

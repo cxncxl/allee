@@ -4,12 +4,22 @@ import { CliError } from "./output.mjs";
 const flagsByCommand = {
   list: ["-engine"],
   recipe: ["-engine"],
+  index: ["-engine"],
   validate: ["-engine", "-steps"],
   run: ["-engine", "-steps", "-output"],
 };
 
 export function parseArguments([command, ...args]) {
-  if (command === "index") return parseModelCommand(args);
+  let indexAction;
+  if (command === "index") {
+    if (args[0] === "model") return parseModelCommand(args);
+    [indexAction, ...args] = args;
+    if (!["refresh", "verify"].includes(indexAction)) {
+      throw new CliError(
+        "Usage: allee index <refresh|verify> -engine <module> | allee index model <command>",
+      );
+    }
+  }
 
   if (!Object.hasOwn(flagsByCommand, command)) {
     throw new CliError(
@@ -108,6 +118,7 @@ export function parseArguments([command, ...args]) {
   }
 
   return {
+    indexAction,
     recipeArgs,
     recipeQuery,
     command,

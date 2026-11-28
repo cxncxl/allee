@@ -39,6 +39,15 @@ export function createOllama(fetchRequest = fetch) {
 
       return result.models;
     },
+    async embed(model, input) {
+      const response = await request("/api/embed", "POST", {
+        model,
+        input,
+        truncate: false,
+      });
+      const result = await response.json().catch(() => null);
+      return result?.embeddings;
+    },
     async install(model) {
       const response = await request("/api/pull", "POST", {
         model,

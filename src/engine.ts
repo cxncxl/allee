@@ -13,6 +13,7 @@ import {
 } from "./steps.js";
 
 interface EngineOptions {
+  indexPath?: string;
   states: readonly AnyState[];
   recipes: readonly RecipeDefinition[];
 }
@@ -83,7 +84,10 @@ export class EngineDefinition {
   private readonly recipes = new Map<string, RecipeDefinition>();
   private readonly registeredStates = new Set<AnyState>();
 
-  constructor({ states, recipes }: EngineOptions) {
+  readonly indexPath?: string;
+
+  constructor({ states, recipes, indexPath }: EngineOptions) {
+    this.indexPath = indexPath;
     this.states = [...states];
     const names = new Set<string>();
 

@@ -8,6 +8,7 @@ import { response } from "./states/http-response.ts";
 import { serverState } from "./states/running-fixture.ts";
 
 export default Allee.Engine({
+  indexPath: "../.allee/fixture-index.json",
   states: [serverState, response],
   recipes: [start, check, fail, checkInput, runtimeError],
 });

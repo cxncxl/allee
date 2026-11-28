@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EngineDefinition, EngineRegistrationError } from "../dist/index.js";
+import { manageIndex } from "./index/registry.mjs";
 import { manageModel } from "./index/models.mjs";
 import { parseArguments } from "./arguments.mjs";
 import { CliError, emit, encode, runWithOutput } from "./output.mjs";
@@ -30,6 +31,13 @@ async function main() {
 
   if (!(engine instanceof EngineDefinition)) {
     throw new CliError("Engine module must default-export an Allee engine");
+  }
+
+  if (command === "index") {
+    const result = await manageIndex(options.indexAction, engine, enginePath);
+    emit(result);
+    if (result.status === "stale") process.exitCode = 1;
+    return;
   }
 
   if (command === "list") {
