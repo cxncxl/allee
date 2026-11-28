@@ -83,7 +83,7 @@ allee index refresh -engine ./fixtures/engine.ts
 allee index verify -engine ./fixtures/engine.ts
 ```
 
-Refresh generates local embeddings from the names, IDs, and descriptions in the recipe and state registry. Verify reads the companion `.lock` file and exits nonzero if the index is missing, its contents or registry metadata changed, or the selected model changed. It checks the installed model digest through Ollama without generating embeddings.
+Refresh generates local embeddings from the names, IDs, and descriptions in the recipe and state registry. The index is a single SQLite file containing binary embeddings and freshness metadata. Verify exits nonzero if the database is missing or invalid, the registry metadata changed, or the selected model changed. It checks the installed model digest through Ollama without generating embeddings.
 
 ## Search recipes and states
 
@@ -95,4 +95,4 @@ allee search -engine ./fixtures/engine.ts -query "check output" -only-recipes
 
 Search checks the index for staleness and ranks all matching entries by cosine similarity. Results include the ID, name, kind, and score. Use a recipe ID with `allee recipe get` to inspect the schema and input states.
 
-The proof-of-concept search uses an exact cosine-similarity scan of the local JSON index. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.
+Search uses an exact cosine-similarity scan of the SQLite index via the built-in Node SQLite module. If you have a JSON index from an earlier version, change `indexPath` to a `.sqlite` path and run `index refresh`. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.

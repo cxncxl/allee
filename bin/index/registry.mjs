@@ -1,9 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { CliError, encode } from "../output.mjs";
+import { CliError } from "../output.mjs";
 import { readSelection } from "./models.mjs";
 import { createOllama } from "./ollama.mjs";
+
+import { encodeVector, openIndex, writeIndex } from "./database.mjs";
 
 const version = 1;
 
@@ -13,27 +15,6 @@ function checksum(data) {
 
 export function modelDigest(models, name) {
   return models.find((entry) => (entry?.model ?? entry?.name) === name)?.digest;
-}
-
-async function writeIndex(path, contents, lock) {
-  const suffix = `.${randomUUID()}.tmp`;
-  const indexTemp = path + suffix;
-  const lockTemp = path + ".lock" + suffix;
-
-  try {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(indexTemp, contents, { flag: "wx", mode: 0o600 });
-    await writeFile(lockTemp, encode(lock), { flag: "wx", mode: 0o600 });
-    await rename(indexTemp, path);
-    await rename(lockTemp, path + ".lock");
-  } catch {
-    throw new CliError(`Could not write index at ${path}`);
-  } finally {
-    await Promise.allSettled([
-      rm(indexTemp, { force: true }),
-      rm(lockTemp, { force: true }),
-    ]);
-  }
 }
 
 export function validVectors(vectors, count, dimensions) {
@@ -53,28 +34,56 @@ export function validVectors(vectors, count, dimensions) {
 
 async function verifyIndex(path, registryHash, settings, ollama) {
   const stale = (reason) => ({ result: { status: "stale", path, reason } });
-  let contents;
-  let lock;
   try {
-    contents = await readFile(path);
-    lock = JSON.parse(await readFile(path + ".lock", "utf8"));
+    await stat(path);
   } catch (error) {
     if (error.code === "ENOENT") return stale("missing-index");
-    if (error instanceof SyntaxError) return stale("invalid-lock");
     throw new CliError(`Could not read index at ${path}`);
   }
 
-  if (lock?.version !== version || checksum(contents) !== lock.indexHash) {
-    return stale("invalid-index");
+  let database;
+  let retain = false;
+  try {
+    let metadata;
+    try {
+      database = await openIndex(path, { readOnly: true });
+      metadata = database.prepare("SELECT * FROM metadata").get();
+      if (
+        metadata?.version !== version ||
+        !Number.isSafeInteger(metadata.dimensions) ||
+        !Number.isSafeInteger(metadata.count) ||
+        metadata.count < 0 ||
+        (metadata.count === 0
+          ? metadata.dimensions !== 0
+          : metadata.dimensions <= 0) ||
+        database
+          .prepare(
+            "SELECT COUNT(*) AS count FROM entries WHERE length(vector) = ?",
+          )
+          .get(metadata.dimensions * 4).count !== metadata.count ||
+        database.prepare("SELECT COUNT(*) AS count FROM entries").get()
+          .count !== metadata.count
+      ) {
+        return stale("invalid-index");
+      }
+    } catch {
+      return stale("invalid-index");
+    }
+
+    if (registryHash !== metadata.registryHash)
+      return stale("registry-changed");
+
+    const model = await readSelection(settings);
+    if (model !== metadata.model) return stale("model-changed");
+    const digest = modelDigest(await ollama.models(), model);
+    if (!digest || digest !== metadata.modelDigest)
+      return stale("model-changed");
+
+    retain = true;
+    return { result: { status: "current", path, model }, database, metadata };
+  } finally {
+    if (!retain) database?.close();
   }
-  if (registryHash !== lock.registryHash) return stale("registry-changed");
-
-  const model = await readSelection(settings);
-  if (model !== lock.model) return stale("model-changed");
-  const digest = modelDigest(await ollama.models(), model);
-  if (!digest || digest !== lock.modelDigest) return stale("model-changed");
-
-  return { result: { status: "current", path, model }, contents, lock };
 }
 
 function indexContext(engine, enginePath, cwd) {
@@ -105,7 +114,14 @@ export async function manageIndex(
   { cwd = process.cwd(), ollama = createOllama() } = {},
 ) {
   if (action === "verify") {
-    return (await readVerifiedIndex(engine, enginePath, cwd, ollama)).result;
+    const { result, database } = await readVerifiedIndex(
+      engine,
+      enginePath,
+      cwd,
+      ollama,
+    );
+    database?.close();
+    return result;
   }
 
   const { path, settings, registry, registryHash } = indexContext(
@@ -152,10 +168,11 @@ export async function manageIndex(
     }
 
     rows.push(
-      ...batch.map(({ name, kind }, index) => ({
+      ...batch.map(({ id, name, kind }, index) => ({
+        id,
         name,
         kind,
-        vector: vectors[index],
+        vector: encodeVector(vectors[index]),
       })),
     );
   }
@@ -169,14 +186,12 @@ export async function manageIndex(
     );
   }
 
-  const contents = encode(rows);
-  await writeIndex(path, contents, {
+  await writeIndex(path, rows, {
     version,
     registryHash,
-    indexHash: checksum(contents),
     model,
     modelDigest: digest,
-    ids: items.map(({ id }) => id),
+    dimensions: dimensions ?? 0,
   });
   return { status: "refreshed", path, model, count: rows.length };
 }

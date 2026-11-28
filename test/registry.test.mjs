@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parseArguments } from "../bin/arguments.mjs";
 import { createOllama } from "../bin/index/ollama.mjs";
+import { openIndex } from "../bin/index/database.mjs";
 import { searchIndex } from "../bin/index/search.mjs";
 import { manageIndex } from "../bin/index/registry.mjs";
 
@@ -14,7 +15,7 @@ test("refreshes and verifies the registry against the model and index files", as
 
   const model = "qwen3-embedding:0.6b";
   const enginePath = "engines/fixture.ts";
-  const path = join(cwd, ".allee/fixture-index.json");
+  const path = join(cwd, ".allee/fixture-index.sqlite");
   let digest = "one";
   let malformed = false;
   let embeds = 0;
@@ -54,7 +55,7 @@ test("refreshes and verifies the registry against the model and index files", as
     ],
   };
   const engine = {
-    indexPath: "../.allee/fixture-index.json",
+    indexPath: "../.allee/fixture-index.sqlite",
     list: () => registry,
   };
   const run = (action) => {
@@ -83,19 +84,36 @@ test("refreshes and verifies the registry against the model and index files", as
     count: 2,
   });
 
-  const original = await readFile(path, "utf8");
-  assert.deepEqual(JSON.parse(original), [
-    { name: "Check", kind: "recipe", vector: [1, 0] },
-    { name: "Response", kind: "state", vector: [0, 1] },
-  ]);
-  const lock = JSON.parse(await readFile(path + ".lock", "utf8"));
-  assert.deepEqual(lock.ids, ["check-id", "Response"]);
+  const original = await readFile(path);
+  const database = await openIndex(path, { readOnly: true });
+  try {
+    const rows = database
+      .prepare("SELECT id, name, kind, vector FROM entries ORDER BY rowid")
+      .all();
+    assert.deepEqual(
+      rows.map(({ id, name, kind, vector }) => ({
+        id,
+        name,
+        kind,
+        vector: [
+          Buffer.from(vector).readFloatLE(0),
+          Buffer.from(vector).readFloatLE(4),
+        ],
+      })),
+      [
+        { id: "check-id", name: "Check", kind: "recipe", vector: [1, 0] },
+        { id: "Response", name: "Response", kind: "state", vector: [0, 1] },
+      ],
+    );
+  } finally {
+    database.close();
+  }
   assert.deepEqual(await run("verify"), { status: "current", path, model });
   assert.equal(embeds, 1);
 
   malformed = true;
   await assert.rejects(run("refresh"), /invalid embedding vectors/);
-  assert.equal(await readFile(path, "utf8"), original);
+  assert.deepEqual(await readFile(path), original);
   assert.equal((await run("verify")).status, "current");
 
   await select("nomic-embed-text:latest");
@@ -117,7 +135,7 @@ test("search ranks exact cosine matches and filters without querying a stale ind
   await writeFile(join(cwd, ".allee/model.json"), JSON.stringify({ model }));
 
   const engine = {
-    indexPath: "index.json",
+    indexPath: "index.sqlite",
     list: () => ({
       recipes: [
         { id: "opposite", name: "Shared", description: "" },
