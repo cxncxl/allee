@@ -2,12 +2,19 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EngineDefinition, EngineRegistrationError } from "../dist/index.js";
+import { manageModel } from "./index/models.mjs";
 import { parseArguments } from "./arguments.mjs";
 import { CliError, emit, encode, runWithOutput } from "./output.mjs";
 
 async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  if (options.command === "index-model") {
+    emit(await manageModel(options));
+    return;
+  }
+
   const { command, enginePath, steps, output, recipeArgs, recipeQuery } =
-    parseArguments(process.argv.slice(2));
+    options;
 
   let engine;
   try {

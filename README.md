@@ -60,3 +60,16 @@ A recipe with `inputs: { source: response }` reads its payload through `context.
 ```
 
 Each step has a unique ID. A bare step uses its recipe ID. For a recipe's output history, use `context.of(recipe).read()` to get a record keyed by step ID, or use `.at(id).read()`, `.first().read()`, or `.last().read()` for one payload.
+
+## Local embedding models
+
+Download and install Ollama for macOS, Windows, or Linux, then start it before running the model commands from your project root. [Ollama downloads](https://ollama.com/download)
+
+```sh
+allee index model list
+allee index model install qwen3-embedding:0.6b
+allee index model use qwen3-embedding:0.6b
+allee index model uninstall qwen3-embedding:8b
+```
+
+Allee supports `qwen3-embedding:0.6b`, `qwen3-embedding:8b`, and `nomic-embed-text`. Installation adds the model to Ollama. Selection is stored per project in `.allee/model.json`. Add `.allee/` to your project's ignore file. Uninstall removes a model from the local Ollama installation, which may be shared by projects. If you remove the selected model, reinstall it or select another installed model.

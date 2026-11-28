@@ -1,3 +1,4 @@
+import { parseModelCommand } from "./index/models.mjs";
 import { CliError } from "./output.mjs";
 
 const flagsByCommand = {
@@ -8,6 +9,8 @@ const flagsByCommand = {
 };
 
 export function parseArguments([command, ...args]) {
+  if (command === "index") return parseModelCommand(args);
+
   if (!Object.hasOwn(flagsByCommand, command)) {
     throw new CliError(
       "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>",
