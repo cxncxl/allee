@@ -85,4 +85,14 @@ allee index verify -engine ./fixtures/engine.ts
 
 Refresh generates local embeddings from the names, IDs, and descriptions in the recipe and state registry. Verify reads the companion `.lock` file and exits nonzero if the index is missing, its contents or registry metadata changed, or the selected model changed. It checks the installed model digest through Ollama without generating embeddings.
 
-The proof-of-concept search will use an exact cosine-similarity scan of the local JSON index. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.
+## Search recipes and states
+
+```sh
+allee search -engine ./fixtures/engine.ts -query "verify an HTTP response"
+allee search -engine ./fixtures/engine.ts -query "running server" -only-states
+allee search -engine ./fixtures/engine.ts -query "check output" -only-recipes
+```
+
+Search checks the index for staleness and ranks all matching entries by cosine similarity. Results include the ID, name, kind, and score. Use a recipe ID with `allee recipe get` to inspect the schema and input states.
+
+The proof-of-concept search uses an exact cosine-similarity scan of the local JSON index. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.

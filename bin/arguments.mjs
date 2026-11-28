@@ -5,6 +5,7 @@ const flagsByCommand = {
   list: ["-engine"],
   recipe: ["-engine"],
   index: ["-engine"],
+  search: ["-engine", "-query"],
   validate: ["-engine", "-steps"],
   run: ["-engine", "-steps", "-output"],
 };
@@ -23,7 +24,7 @@ export function parseArguments([command, ...args]) {
 
   if (!Object.hasOwn(flagsByCommand, command)) {
     throw new CliError(
-      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>",
+      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>\n       allee search -engine <module> -query <text> [-only-states|-only-recipes]",
     );
   }
 
@@ -47,13 +48,22 @@ export function parseArguments([command, ...args]) {
       : required;
   const flags = new Map();
 
-  for (let index = 0; index < args.length; index += 2) {
-    const [flag, value] = args.slice(index, index + 2);
+  const switches =
+    command === "search" ? ["-only-states", "-only-recipes"] : [];
+  for (let index = 0; index < args.length;) {
+    const flag = args[index++];
+    if (switches.includes(flag) && !flags.has(flag)) {
+      flags.set(flag, true);
+      continue;
+    }
+
+    const value = args[index++];
     if (
       !allowed.includes(flag) ||
       flags.has(flag) ||
       !value ||
-      allowed.includes(value)
+      allowed.includes(value) ||
+      switches.includes(value)
     ) {
       throw new CliError("Invalid or duplicate command option");
     }
@@ -61,9 +71,17 @@ export function parseArguments([command, ...args]) {
     flags.set(flag, value);
   }
 
+  if (flags.has("-only-states") && flags.has("-only-recipes")) {
+    throw new CliError("Use only one of -only-states and -only-recipes");
+  }
+
   for (const flag of required) {
     if (!flags.has(flag)) throw new CliError(`Missing option ${flag}`);
   }
+
+  const query = flags.get("-query")?.trim();
+  if (command === "search" && !query)
+    throw new CliError("-query must not be empty");
 
   let steps;
   if (flags.has("-steps")) {
@@ -119,6 +137,12 @@ export function parseArguments([command, ...args]) {
 
   return {
     indexAction,
+    query,
+    kind: flags.has("-only-states")
+      ? "state"
+      : flags.has("-only-recipes")
+        ? "recipe"
+        : undefined,
     recipeArgs,
     recipeQuery,
     command,

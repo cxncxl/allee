@@ -11,7 +11,7 @@ function checksum(data) {
   return createHash("sha256").update(data).digest("hex");
 }
 
-function modelDigest(models, name) {
+export function modelDigest(models, name) {
   return models.find((entry) => (entry?.model ?? entry?.name) === name)?.digest;
 }
 
@@ -36,7 +36,7 @@ async function writeIndex(path, contents, lock) {
   }
 }
 
-function validVectors(vectors, count, dimensions) {
+export function validVectors(vectors, count, dimensions) {
   return (
     Array.isArray(vectors) &&
     vectors.length === count &&
@@ -52,7 +52,7 @@ function validVectors(vectors, count, dimensions) {
 }
 
 async function verifyIndex(path, registryHash, settings, ollama) {
-  const stale = (reason) => ({ status: "stale", path, reason });
+  const stale = (reason) => ({ result: { status: "stale", path, reason } });
   let contents;
   let lock;
   try {
@@ -74,15 +74,10 @@ async function verifyIndex(path, registryHash, settings, ollama) {
   const digest = modelDigest(await ollama.models(), model);
   if (!digest || digest !== lock.modelDigest) return stale("model-changed");
 
-  return { status: "current", path, model };
+  return { result: { status: "current", path, model }, contents, lock };
 }
 
-export async function manageIndex(
-  action,
-  engine,
-  enginePath,
-  { cwd = process.cwd(), ollama = createOllama() } = {},
-) {
+function indexContext(engine, enginePath, cwd) {
   if (typeof engine.indexPath !== "string" || !engine.indexPath.trim()) {
     throw new CliError("Set indexPath on the engine before using the index");
   }
@@ -91,9 +86,33 @@ export async function manageIndex(
   const settings = join(cwd, ".allee");
   const registry = engine.list();
   const registryHash = checksum(JSON.stringify(registry));
-  if (action === "verify")
-    return verifyIndex(path, registryHash, settings, ollama);
+  return { path, settings, registry, registryHash };
+}
 
+export async function readVerifiedIndex(engine, enginePath, cwd, ollama) {
+  const { path, settings, registryHash } = indexContext(
+    engine,
+    enginePath,
+    cwd,
+  );
+  return verifyIndex(path, registryHash, settings, ollama);
+}
+
+export async function manageIndex(
+  action,
+  engine,
+  enginePath,
+  { cwd = process.cwd(), ollama = createOllama() } = {},
+) {
+  if (action === "verify") {
+    return (await readVerifiedIndex(engine, enginePath, cwd, ollama)).result;
+  }
+
+  const { path, settings, registry, registryHash } = indexContext(
+    engine,
+    enginePath,
+    cwd,
+  );
   const model = await readSelection(settings);
   if (!model)
     throw new CliError(

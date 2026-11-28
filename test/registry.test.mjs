@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parseArguments } from "../bin/arguments.mjs";
 import { createOllama } from "../bin/index/ollama.mjs";
+import { searchIndex } from "../bin/index/search.mjs";
 import { manageIndex } from "../bin/index/registry.mjs";
 
 test("refreshes and verifies the registry against the model and index files", async (t) => {
@@ -106,4 +107,84 @@ test("refreshes and verifies the registry against the model and index files", as
   assert.equal((await run("verify")).reason, "registry-changed");
   await writeFile(path, "[]");
   assert.equal((await run("verify")).reason, "invalid-index");
+});
+
+test("search ranks exact cosine matches and filters without querying a stale index", async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), "allee-search-test-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const model = "qwen3-embedding:0.6b";
+  await mkdir(join(cwd, ".allee"));
+  await writeFile(join(cwd, ".allee/model.json"), JSON.stringify({ model }));
+
+  const engine = {
+    indexPath: "index.json",
+    list: () => ({
+      recipes: [
+        { id: "opposite", name: "Shared", description: "" },
+        { id: "same", name: "Shared", description: "" },
+      ],
+      states: [{ name: "State", description: "" }],
+    }),
+  };
+  let queries = 0;
+  let queryVector = [3, 0];
+  let digest = "digest";
+  const ollama = {
+    models: async () => [{ model, digest }],
+    async embed(selected, input) {
+      assert.equal(selected, model);
+      if (input.length === 3)
+        return [
+          [-10, 0],
+          [2, 0],
+          [0, 5],
+        ];
+      assert.deepEqual(input, ["find a match"]);
+      queries++;
+      return [queryVector];
+    },
+  };
+  const options = { cwd, ollama };
+  const run = (...filters) =>
+    searchIndex(
+      engine,
+      parseArguments([
+        "search",
+        "-engine",
+        "engine.ts",
+        "-query",
+        "find a match",
+        ...filters,
+      ]),
+      options,
+    );
+
+  await manageIndex("refresh", engine, "engine.ts", options);
+  const { results } = await run();
+  assert.deepEqual(results, [
+    { id: "same", name: "Shared", kind: "recipe", score: 1 },
+    { id: "State", name: "State", kind: "state", score: 0 },
+    { id: "opposite", name: "Shared", kind: "recipe", score: -1 },
+  ]);
+  assert.equal(queries, 1);
+  assert.deepEqual((await run("-only-states")).results, [results[1]]);
+  assert.deepEqual((await run("-only-recipes")).results, [
+    results[0],
+    results[2],
+  ]);
+  assert.throws(() => run("-only-states", "-only-recipes"), /Use only one/);
+  assert.throws(
+    () => parseArguments(["search", "-query", "find a match"]),
+    /Missing option -engine/,
+  );
+  assert.throws(
+    () => parseArguments(["search", "-engine", "engine.ts", "-query", " "]),
+    /must not be empty/,
+  );
+
+  queryVector = [1];
+  await assert.rejects(run(), /invalid query vector/);
+  digest = "changed";
+  await assert.rejects(run(), /stale.*model-changed/);
+  assert.equal(queries, 4);
 });

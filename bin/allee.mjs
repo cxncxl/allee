@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { EngineDefinition, EngineRegistrationError } from "../dist/index.js";
+import { searchIndex } from "./index/search.mjs";
 import { manageIndex } from "./index/registry.mjs";
 import { manageModel } from "./index/models.mjs";
 import { parseArguments } from "./arguments.mjs";
@@ -37,6 +38,11 @@ async function main() {
     const result = await manageIndex(options.indexAction, engine, enginePath);
     emit(result);
     if (result.status === "stale") process.exitCode = 1;
+    return;
+  }
+
+  if (command === "search") {
+    emit(await searchIndex(engine, options));
     return;
   }
 
