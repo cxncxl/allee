@@ -6,7 +6,7 @@ import { parseArguments } from "./arguments.mjs";
 import { CliError, emit, encode, runWithOutput } from "./output.mjs";
 
 async function main() {
-  const { command, enginePath, steps, output } = parseArguments(
+  const { command, enginePath, steps, output, recipeArgs } = parseArguments(
     process.argv.slice(2),
   );
 
@@ -31,7 +31,8 @@ async function main() {
     return;
   }
 
-  const diagnostics = engine.validate(steps);
+  const prepared = engine.prepareRun(steps, recipeArgs);
+  const { diagnostics } = prepared;
 
   if (command === "validate" || diagnostics.length > 0) {
     emit({ valid: diagnostics.length === 0, diagnostics });
@@ -39,7 +40,7 @@ async function main() {
     return;
   }
 
-  const report = await runWithOutput(engine, steps, output);
+  const report = await runWithOutput(prepared, output);
   emit(report);
   if (report.status === "failed") process.exitCode = 1;
 }

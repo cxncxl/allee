@@ -11,7 +11,7 @@ export function encode(value) {
   return JSON.stringify(value, null, 2) + "\n";
 }
 
-export async function runWithOutput(engine, steps, output) {
+export async function runWithOutput(prepared, output) {
   const outputDirectory = resolve(output);
 
   try {
@@ -21,7 +21,7 @@ export async function runWithOutput(engine, steps, output) {
     throw new CliError("Could not create a fresh output directory");
   }
 
-  const { report, state } = await engine.run(steps, outputDirectory);
+  const { report, state } = await prepared.run(outputDirectory);
 
   try {
     await writeFile(join(outputDirectory, "report.json"), encode(report), {

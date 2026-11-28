@@ -1,7 +1,16 @@
+import { toJSONSchema } from "zod";
 import { RunContext } from "./context.js";
 import { runSequence } from "./runner.js";
 import type { AnyState } from "./state.js";
 import { Recipe, type RecipeDefinition } from "./recipe.js";
+
+import {
+  identifySteps,
+  type ArgumentMap,
+  type PreparedStep,
+  type Step,
+  type StepIdentity,
+} from "./steps.js";
 
 interface EngineOptions {
   states: readonly AnyState[];
@@ -9,14 +18,25 @@ interface EngineOptions {
 }
 
 type Diagnostic =
-  | { index: number; recipeId: string; kind: "unknown-recipe" }
-  | {
-      index: number;
-      recipeId: string;
-      kind: "missing-state";
-      state: string;
-      producers: string[];
-    };
+  | { kind: "invalid-argument-map" }
+  | { kind: "unknown-argument-key" | "unexpected-arguments"; key: string }
+  | (StepIdentity &
+      (
+        | { kind: "unknown-recipe" | "duplicate-step-id" | "invalid-step-id" }
+        | { kind: "missing-state"; state: string; producers: string[] }
+        | {
+            kind: "invalid-arguments";
+            issues: { path: string[]; code: string }[];
+          }
+      ));
+
+function describeArgs(schema: NonNullable<RecipeDefinition["args"]>) {
+  try {
+    return toJSONSchema(schema, { io: "input" });
+  } catch {
+    return null;
+  }
+}
 
 export function Engine(options: EngineOptions): EngineDefinition {
   return new EngineDefinition(options);
@@ -24,7 +44,7 @@ export function Engine(options: EngineOptions): EngineDefinition {
 
 export namespace Engine {
   export const Context = RunContext;
-  export type Context = RunContext;
+  export type Context<Args = undefined> = RunContext<Args>;
 }
 
 export class EngineRegistrationError extends Error {}
@@ -76,55 +96,135 @@ export class EngineDefinition {
       })),
       recipes: Array.from(
         this.recipes.values(),
-        ({ id, name, description, dependsOn, produces }) => ({
+        ({ id, name, description, dependsOn, produces, args }) => ({
           id,
           name,
           description,
           dependsOn: dependsOn.map((state) => state.name),
           produces: produces?.name ?? null,
+          ...(args && { argsSchema: describeArgs(args) }),
         }),
       ),
     };
   }
 
-  validate(steps: readonly string[]): Diagnostic[] {
-    const available = new Set<AnyState>();
-    const diagnostics: Diagnostic[] = [];
+  validate(steps: readonly Step[], args?: ArgumentMap): Diagnostic[] {
+    return this.prepareRun(steps, args).diagnostics;
+  }
 
-    for (const [index, recipeId] of steps.entries()) {
+  prepareRun(steps: readonly Step[], args: ArgumentMap = {}) {
+    const diagnostics: Diagnostic[] = [];
+    const prepared: PreparedStep[] = [];
+    const available = new Set<AnyState>();
+    const identities = identifySteps(steps);
+    const bareIds = new Set(
+      identities
+        .filter((step) => step.id === undefined)
+        .map((step) => step.recipeId),
+    );
+    const explicitIds = new Set<string>();
+
+    if (args === null || typeof args !== "object" || Array.isArray(args)) {
+      diagnostics.push({ kind: "invalid-argument-map" });
+      args = {};
+    }
+
+    const expected = new Map(
+      identities.map((step) => [
+        step.id ?? step.recipeId,
+        this.recipes.get(step.recipeId),
+      ]),
+    );
+
+    for (const key of Object.keys(args)) {
+      if (!expected.has(key)) {
+        diagnostics.push({ kind: "unknown-argument-key", key });
+      } else if (expected.get(key) && !expected.get(key)?.args) {
+        diagnostics.push({ kind: "unexpected-arguments", key });
+      }
+    }
+
+    for (const identity of identities) {
+      const { recipeId, id } = identity;
+      const previousCount = diagnostics.length;
+
+      if (id !== undefined) {
+        if (typeof id !== "string" || id.length === 0) {
+          diagnostics.push({ ...identity, kind: "invalid-step-id" });
+        } else if (explicitIds.has(id) || bareIds.has(id)) {
+          diagnostics.push({ ...identity, kind: "duplicate-step-id" });
+        }
+        explicitIds.add(id);
+      }
+
       const recipe = this.recipes.get(recipeId);
       if (!recipe) {
-        diagnostics.push({ index, recipeId, kind: "unknown-recipe" });
+        diagnostics.push({ ...identity, kind: "unknown-recipe" });
         continue;
       }
 
-      const missing = [...new Set(recipe.dependsOn)].filter(
-        (state) => !available.has(state),
-      );
+      for (const state of new Set(recipe.dependsOn)) {
+        if (available.has(state)) continue;
 
-      for (const state of missing) {
         diagnostics.push({
-          index,
-          recipeId,
+          ...identity,
           kind: "missing-state",
           state: state.name,
           producers: [...this.producers.get(state)!],
         });
       }
 
-      if (missing.length === 0 && recipe.produces)
+      let parsedArgs: unknown;
+      if (recipe.args) {
+        const key = id ?? recipeId;
+        try {
+          const result = recipe.args.safeParse(
+            Object.hasOwn(args, key) ? args[key] : undefined,
+          );
+          if (result.success) {
+            parsedArgs = result.data;
+          } else {
+            diagnostics.push({
+              ...identity,
+              kind: "invalid-arguments",
+              issues: result.error.issues.map(({ path, code }) => ({
+                path: path.map(String),
+                code,
+              })),
+            });
+          }
+        } catch {
+          diagnostics.push({
+            ...identity,
+            kind: "invalid-arguments",
+            issues: [{ path: [], code: "schema-execution-failed" }],
+          });
+        }
+      }
+
+      if (diagnostics.length === previousCount && recipe.produces) {
         available.add(recipe.produces);
+      }
+
+      prepared.push({ identity, recipe, args: parsedArgs });
     }
 
-    return diagnostics;
+    const valid = diagnostics.length === 0;
+
+    return {
+      diagnostics,
+      run(outputDirectory: string) {
+        if (!valid) throw new Error("Invalid recipe sequence");
+        return runSequence(prepared, outputDirectory);
+      },
+    };
   }
 
-  async run(steps: readonly string[], outputDirectory: string) {
-    const sequence = [...steps];
-
-    if (this.validate(sequence).length)
-      throw new Error("Invalid recipe sequence");
-
-    return runSequence(sequence, this.recipes, outputDirectory);
+  async run(
+    steps: readonly Step[],
+    outputDirectory: string,
+    args?: ArgumentMap,
+  ) {
+    return this.prepareRun(steps, args).run(outputDirectory);
   }
 }

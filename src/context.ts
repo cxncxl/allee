@@ -1,18 +1,32 @@
-import type { AnyState, StateDefinition } from "./state.js";
+import type { AnyState, Json, StateDefinition } from "./state.js";
 
 type Cleanup = () => void | Promise<void>;
 
-export const contextData = new WeakMap<
-  RunContext,
-  {
-    values: Map<AnyState, unknown>;
-    cleanups: Cleanup[];
-  }
->();
+export interface RunData {
+  values: Map<AnyState, unknown>;
+  cleanups: Cleanup[];
+}
 
-export class RunContext {
-  constructor(readonly outputDirectory: string) {
-    contextData.set(this, { values: new Map(), cleanups: [] });
+const contextData = new WeakMap<RunContext<unknown>, RunData>();
+
+export class RunContext<Args = undefined> {
+  private readonly diagnosticDetails: Record<string, Json> =
+    Object.create(null);
+
+  constructor(
+    readonly outputDirectory: string,
+    readonly args: Args = undefined as Args,
+    data: RunData = { values: new Map(), cleanups: [] },
+  ) {
+    contextData.set(this, data);
+  }
+
+  addDiagnostic(key: string, value: Json): void {
+    this.diagnosticDetails[key] = JSON.parse(JSON.stringify(value));
+  }
+
+  getDiagnostics(): Readonly<Record<string, Json>> {
+    return { ...this.diagnosticDetails };
   }
 
   of<T, Input>(state: StateDefinition<T, Input>): T {

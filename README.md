@@ -23,3 +23,18 @@ Use `Allee.State` for named payloads with a Zod payload schema such as `z.object
 A recipe reads available payloads with `context.of(state)`, writes artifacts under `context.outputDirectory`, and registers cleanup with `context.defer(callback)`. Use `Allee.ensure(condition, message)` for assertion messages intended for the report.
 
 Each run starts with empty state and needs a new output directory. `report.json` records step outcomes, and `state.json` includes only payloads with explicit serializers. Recipes manage their own credentials. Keep credentials out of assertion messages, serializers, and artifacts.
+
+## Recipe arguments and diagnostics
+
+Add an optional Zod `args` schema to a recipe and read its parsed output from `context.args`. Use synchronous schemas. The `list` command includes input JSON Schema where Zod can represent it, and `validate` checks arguments before recipes execute.
+
+Use a runtime ID for each occurrence that needs separate input. A bare recipe ID uses that recipe ID as its argument key.
+
+```sh
+node bin/allee.mjs run -engine ./fixtures/engine.ts \
+  -steps '["start","check",{"recipeId":"check-input","id":"first"},{"recipeId":"check-input","id":"second"}]' \
+  -args '{"first":{"expected":" ready "},"second":{"expected":"ready"}}' \
+  -output ./runs/with-args
+```
+
+Use `Allee.assert(condition, message)` for product assertions. The fixture's `check-input` recipe reports an assertion failure when the response differs from its input. The `runtime-error` recipe demonstrates `context.addDiagnostic(key, value)` to attach selected JSON details to a runtime failure. Keep secrets out of assertion messages and diagnostic details.
