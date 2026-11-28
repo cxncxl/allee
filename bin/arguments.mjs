@@ -2,6 +2,7 @@ import { CliError } from "./output.mjs";
 
 const flagsByCommand = {
   list: ["-engine"],
+  recipe: ["-engine"],
   validate: ["-engine", "-steps"],
   run: ["-engine", "-steps", "-output"],
 };
@@ -9,12 +10,28 @@ const flagsByCommand = {
 export function parseArguments([command, ...args]) {
   if (!Object.hasOwn(flagsByCommand, command)) {
     throw new CliError(
-      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]",
+      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>",
     );
   }
 
+  let recipeQuery;
+  if (command === "recipe") {
+    const [action, query, ...options] = args;
+    if (action !== "get" || !query?.trim() || query === "-engine") {
+      throw new CliError(
+        "Usage: allee recipe get <name or id> -engine <module>",
+      );
+    }
+
+    recipeQuery = query;
+    args = options;
+  }
+
   const required = flagsByCommand[command];
-  const allowed = command === "list" ? required : [...required, "-args"];
+  const allowed =
+    command === "validate" || command === "run"
+      ? [...required, "-args"]
+      : required;
   const flags = new Map();
 
   for (let index = 0; index < args.length; index += 2) {
@@ -82,6 +99,7 @@ export function parseArguments([command, ...args]) {
 
   return {
     recipeArgs,
+    recipeQuery,
     command,
     enginePath: flags.get("-engine"),
     steps,

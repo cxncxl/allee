@@ -6,9 +6,8 @@ import { parseArguments } from "./arguments.mjs";
 import { CliError, emit, encode, runWithOutput } from "./output.mjs";
 
 async function main() {
-  const { command, enginePath, steps, output, recipeArgs } = parseArguments(
-    process.argv.slice(2),
-  );
+  const { command, enginePath, steps, output, recipeArgs, recipeQuery } =
+    parseArguments(process.argv.slice(2));
 
   let engine;
   try {
@@ -28,6 +27,21 @@ async function main() {
 
   if (command === "list") {
     emit(engine.list());
+    return;
+  }
+
+  if (command === "recipe") {
+    const matches = engine.findRecipes(recipeQuery);
+    if (matches.length === 0) {
+      throw new CliError(`No recipe found for ${JSON.stringify(recipeQuery)}`);
+    }
+    if (matches.length > 1) {
+      throw new CliError(
+        `Recipe name ${JSON.stringify(recipeQuery)} is ambiguous. Use one of these IDs: ${matches.map(({ id }) => JSON.stringify(id)).join(", ")}`,
+      );
+    }
+
+    emit(matches[0]);
     return;
   }
 

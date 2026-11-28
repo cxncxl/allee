@@ -38,3 +38,10 @@ node bin/allee.mjs run -engine ./fixtures/engine.ts \
 ```
 
 Use `Allee.assert(condition, message)` for product assertions. The fixture's `check-input` recipe reports an assertion failure when the response differs from its input. The `runtime-error` recipe demonstrates `context.addDiagnostic(key, value)` to attach selected JSON details to a runtime failure. Keep secrets out of assertion messages and diagnostic details.
+
+To inspect one recipe, use its ID or exact display name. The command prints the recipe's metadata as JSON, including the input schema when available. IDs take precedence over display names. For a shared display name, use one of the IDs in the error message.
+
+```sh
+allee recipe get check-input -engine ./fixtures/engine.ts
+allee recipe get "Check input" -engine ./fixtures/engine.ts
+```

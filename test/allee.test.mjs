@@ -84,6 +84,43 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
     };
   }
 
+  function getRecipe(query, engine = "fixtures/engine.ts") {
+    const result = spawnSync(
+      join(cwd, "node_modules/.bin/allee"),
+      ["recipe", "get", query, "-engine", engine],
+      { cwd, encoding: "utf8", timeout: 10000 },
+    );
+
+    assert.ifError(result.error);
+    assert.equal(result.status === 0 ? result.stderr : result.stdout, "");
+    return {
+      status: result.status,
+      body: JSON.parse(result.stdout || result.stderr),
+    };
+  }
+
+  const metadata = cli("list").body.recipes.find(
+    ({ id }) => id === "check-input",
+  );
+  assert.deepEqual(getRecipe("check-input"), { status: 0, body: metadata });
+  assert.deepEqual(getRecipe("Check input"), { status: 0, body: metadata });
+  assert.equal(getRecipe("missing").status, 1);
+
+  writeFileSync(
+    join(cwd, "duplicate.mjs"),
+    `
+    import Allee from "allee";
+    const recipes = ["first", "second"].map(id => Allee.Recipe({
+      id, name: "Duplicate", description: "", dependsOn: [], async execute() {},
+    }));
+    export default Allee.Engine({ states: [], recipes });
+  `,
+  );
+  const ambiguous = getRecipe("Duplicate", "duplicate.mjs");
+  assert.equal(ambiguous.status, 1);
+  assert.match(ambiguous.body.error, /"first", "second"/);
+  assert.equal(getRecipe("second", "duplicate.mjs").body.id, "second");
+
   assert.equal(cli("list").body.recipes[1].produces, "HTTP response");
   assert.deepEqual(cli("validate", ["start", "check"]).body, {
     valid: true,

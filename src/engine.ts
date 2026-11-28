@@ -38,6 +38,24 @@ function describeArgs(schema: NonNullable<RecipeDefinition["args"]>) {
   }
 }
 
+function describeRecipe({
+  id,
+  name,
+  description,
+  dependsOn,
+  produces,
+  args,
+}: RecipeDefinition) {
+  return {
+    id,
+    name,
+    description,
+    dependsOn: dependsOn.map((state) => state.name),
+    produces: produces?.name ?? null,
+    ...(args && { argsSchema: describeArgs(args) }),
+  };
+}
+
 export function Engine(options: EngineOptions): EngineDefinition {
   return new EngineDefinition(options);
 }
@@ -94,18 +112,17 @@ export class EngineDefinition {
         name,
         description,
       })),
-      recipes: Array.from(
-        this.recipes.values(),
-        ({ id, name, description, dependsOn, produces, args }) => ({
-          id,
-          name,
-          description,
-          dependsOn: dependsOn.map((state) => state.name),
-          produces: produces?.name ?? null,
-          ...(args && { argsSchema: describeArgs(args) }),
-        }),
-      ),
+      recipes: Array.from(this.recipes.values(), describeRecipe),
     };
+  }
+
+  findRecipes(nameOrId: string) {
+    const byId = this.recipes.get(nameOrId);
+    if (byId) return [describeRecipe(byId)];
+
+    return Array.from(this.recipes.values())
+      .filter((recipe) => recipe.name === nameOrId)
+      .map(describeRecipe);
   }
 
   validate(steps: readonly Step[], args?: ArgumentMap): Diagnostic[] {
