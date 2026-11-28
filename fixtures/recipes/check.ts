@@ -8,10 +8,10 @@ export const check = Allee.Recipe({
   id: "check",
   name: "Check",
   description: "Check the response",
-  dependsOn: [serverState],
+  inputs: { source: serverState },
   produces: response,
   async execute(context) {
-    const body = await context.of(serverState).read();
+    const body = await context.inputs.source.read();
     Allee.ensure(body === "ready", "Fixture response was incorrect");
     await writeFile(join(context.outputDirectory, "response.txt"), body);
     return response.with(body);

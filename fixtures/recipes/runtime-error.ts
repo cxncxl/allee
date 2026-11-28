@@ -4,7 +4,6 @@ export const runtimeError = Allee.Recipe({
   id: "runtime-error",
   name: "Runtime error",
   description: "Demonstrate a runtime failure with selected diagnostic details",
-  dependsOn: [],
 
   async execute(context) {
     context.addDiagnostic("operation", "fixture setup");

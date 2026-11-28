@@ -71,7 +71,14 @@ export function parseArguments([command, ...args]) {
             typeof step.recipeId === "string" &&
             step.recipeId.length > 0 &&
             typeof step.id === "string" &&
-            step.id.length > 0,
+            step.id.length > 0 &&
+            (step.inputs === undefined ||
+              (step.inputs &&
+                typeof step.inputs === "object" &&
+                !Array.isArray(step.inputs) &&
+                Object.values(step.inputs).every(
+                  (id) => typeof id === "string" && id.length > 0,
+                ))),
       )
     ) {
       throw new CliError(

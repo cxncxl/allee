@@ -21,7 +21,7 @@ export async function runWithOutput(prepared, output) {
     throw new CliError("Could not create a fresh output directory");
   }
 
-  const { report, state } = await prepared.run(outputDirectory);
+  const { report, state, statesByStep } = await prepared.run(outputDirectory);
 
   try {
     await writeFile(join(outputDirectory, "report.json"), encode(report), {
@@ -30,6 +30,11 @@ export async function runWithOutput(prepared, output) {
     await writeFile(join(outputDirectory, "state.json"), encode(state), {
       mode: 0o600,
     });
+    await writeFile(
+      join(outputDirectory, "states-by-step.json"),
+      encode(statesByStep),
+      { mode: 0o600 },
+    );
   } catch {
     throw new CliError("Could not write run output");
   }

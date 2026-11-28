@@ -2,21 +2,36 @@ import type { ZodType } from "zod";
 import type { RunContext } from "./context.js";
 import type { AnyState, StateValue } from "./state.js";
 
-export interface RecipeDefinition<Args = unknown> {
+export type InputDefinitions = Readonly<Record<string, AnyState>>;
+export type InputValues<Inputs extends InputDefinitions> = {
+  readonly [Key in keyof Inputs]: ReturnType<Inputs[Key]["parse"]>;
+};
+
+export interface RecipeDefinition<
+  Args = unknown,
+  Inputs extends InputDefinitions = InputDefinitions,
+  Output extends AnyState | undefined = AnyState | undefined,
+> {
   readonly id: string;
   readonly name: string;
   readonly description: string;
-  readonly dependsOn: readonly AnyState[];
-  readonly produces?: AnyState;
+  readonly inputs?: Inputs;
+  readonly produces?: Output;
   readonly args?: ZodType<Args>;
-  execute(context: RunContext<Args>): Promise<StateValue | void>;
+  execute(
+    context: RunContext<Args, InputValues<Inputs>>,
+  ): Promise<StateValue | void>;
 }
 
-export function Recipe<Args = undefined>(
-  options: RecipeDefinition<Args>,
-): RecipeDefinition<Args> {
+export function Recipe<
+  Args = undefined,
+  Inputs extends InputDefinitions = {},
+  Output extends AnyState | undefined = undefined,
+>(
+  options: RecipeDefinition<Args, Inputs, Output>,
+): RecipeDefinition<Args, Inputs, Output> {
   return Object.freeze({
     ...options,
-    dependsOn: Object.freeze([...options.dependsOn]),
+    ...(options.inputs && { inputs: Object.freeze({ ...options.inputs }) }),
   });
 }

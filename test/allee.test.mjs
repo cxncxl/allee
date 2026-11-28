@@ -102,6 +102,7 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
   const metadata = cli("list").body.recipes.find(
     ({ id }) => id === "check-input",
   );
+  assert.deepEqual(metadata.inputs, { source: "HTTP response" });
   assert.deepEqual(getRecipe("check-input"), { status: 0, body: metadata });
   assert.deepEqual(getRecipe("Check input"), { status: 0, body: metadata });
   assert.equal(getRecipe("missing").status, 1);
@@ -111,7 +112,7 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
     `
     import Allee from "allee";
     const recipes = ["first", "second"].map(id => Allee.Recipe({
-      id, name: "Duplicate", description: "", dependsOn: [], async execute() {},
+      id, name: "Duplicate", description: "", async execute() {},
     }));
     export default Allee.Engine({ states: [], recipes });
   `,
@@ -134,9 +135,10 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
         {
           index: 0,
           recipeId: "check",
-          kind: "missing-state",
+          kind: "missing-input",
+          input: "source",
           state: "Running fixture",
-          producers: ["start"],
+          producers: [],
         },
         { index: 1, recipeId: "unknown", kind: "unknown-recipe" },
       ],
@@ -223,10 +225,14 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
   );
 
   for (const [output, steps, statuses] of [
-    ["pass", ["start", "check", "check"], ["passed", "passed", "passed"]],
+    [
+      "pass",
+      ["start", "check", { recipeId: "check", id: "check-again" }],
+      ["passed", "passed", "passed"],
+    ],
     [
       "fail",
-      ["start", "check", "fail", "check"],
+      ["start", "check", "fail", { recipeId: "check", id: "check-again" }],
       ["passed", "passed", "failed", "skipped"],
     ],
   ]) {
@@ -251,8 +257,14 @@ test("installed CLI validates and runs a TypeScript fixture", async (t) => {
     assert.deepEqual(JSON.parse(read("state.json")), {
       "HTTP response": "ready",
     });
+    assert.deepEqual(
+      JSON.parse(read("states-by-step.json")),
+      output === "pass"
+        ? { check: "ready", "check-again": "ready" }
+        : { check: "ready" },
+    );
     assert.doesNotMatch(
-      read("report.json") + read("state.json"),
+      read("report.json") + read("state.json") + read("states-by-step.json"),
       /fixture-secret|Running fixture/,
     );
   }
@@ -282,7 +294,7 @@ test("invalid results leave the previous payload intact and clean up in reverse 
           id: "start",
           name: "Start",
           description: "",
-          dependsOn: [],
+
           produces: value,
           async execute(context) {
             context.defer(() => cleanup.push("first"));
@@ -297,7 +309,7 @@ test("invalid results leave the previous payload intact and clean up in reverse 
           id: "invalid",
           name: "Invalid",
           description: "",
-          dependsOn: [value],
+          inputs: { source: value },
           produces: value,
           async execute() {
             return result;
@@ -313,14 +325,14 @@ test("invalid results leave the previous payload intact and clean up in reverse 
   }
 });
 
-test("preflight applies defaults and parses bare repeats once per occurrence", async () => {
+test("preflight applies defaults and parses aliased repeats once per occurrence", async () => {
   let parses = 0;
   const inputs = [];
   const recipe = Allee.Recipe({
     id: "read",
     name: "Read",
     description: "",
-    dependsOn: [],
+
     args: z
       .object({ value: z.string().default("fallback") })
       .prefault({})
@@ -334,7 +346,10 @@ test("preflight applies defaults and parses bare repeats once per occurrence", a
   });
   const engine = Allee.Engine({ states: [], recipes: [recipe] });
 
-  const prepared = engine.prepareRun(["read", "read"]);
+  const steps = ["read", { recipeId: "read", id: "read-again" }];
+  assert.equal(engine.validate(["read", "read"])[0].kind, "duplicate-step-id");
+  parses = 0;
+  const prepared = engine.prepareRun(steps);
   assert.deepEqual(prepared.diagnostics, []);
   assert.equal(parses, 2);
   assert.deepEqual(inputs, []);
@@ -343,11 +358,145 @@ test("preflight applies defaults and parses bare repeats once per occurrence", a
   assert.equal(parses, 2);
   assert.deepEqual(inputs, ["FALLBACK", "FALLBACK"]);
 
-  await engine.run(["read", "read"], "/unused", { read: { value: "shared" } });
+  await engine.run(steps, "/unused", {
+    read: { value: "shared" },
+    "read-again": { value: "other" },
+  });
   assert.equal(parses, 4);
-  assert.deepEqual(inputs.slice(2), ["SHARED", "SHARED"]);
+  assert.deepEqual(inputs.slice(2), ["SHARED", "OTHER"]);
 
   assert.deepEqual(engine.validate([], { unused: {} }), [
     { kind: "unknown-argument-key", key: "unused" },
   ]);
+});
+
+test("binds and reads state from individual producer executions", async () => {
+  let serializations = 0;
+  const response = Allee.State({
+    name: "Response",
+    description: "",
+    payloadSchema: z.string(),
+    serialize(value) {
+      serializations++;
+      return value;
+    },
+  });
+  const write = Allee.Recipe({
+    id: "write",
+    name: "Write",
+    description: "",
+    produces: response,
+    args: z.string(),
+    async execute(context) {
+      return response.with(context.args);
+    },
+  });
+  const other = Allee.Recipe({
+    id: "other",
+    name: "Other",
+    description: "",
+    produces: response,
+    async execute() {
+      return response.with("other");
+    },
+  });
+  const reads = [];
+  const check = Allee.Recipe({
+    id: "check",
+    name: "Check",
+    description: "",
+    inputs: { source: response },
+    async execute(context) {
+      const history = context.of(write);
+      reads.push({
+        bound: context.inputs.source,
+        all: history.read(),
+        first: history.first().read(),
+        last: history.last().read(),
+        at: history.at("write").read(),
+        latest: context.of(response),
+      });
+      assert.throws(() => history.at("other").read(), /Missing producer step/);
+    },
+  });
+  const engine = Allee.Engine({
+    states: [response],
+    recipes: [write, other, check],
+  });
+  const args = { write: "first", repeat: "second" };
+  const repeat = { recipeId: "write", id: "repeat" };
+
+  assert.deepEqual(
+    engine.validate(["write", repeat, "check"], args)[0].producers,
+    ["write", "repeat"],
+  );
+  for (const [source, steps, reason] of [
+    ["unknown", ["write"], "unknown"],
+    ["other", [], "not-earlier"],
+    [
+      "inferred",
+      ["write", { recipeId: "check", id: "inferred" }],
+      "wrong-state",
+    ],
+  ]) {
+    const diagnostics = engine.validate(
+      [
+        ...steps,
+        { recipeId: "check", id: "bound", inputs: { source } },
+        "other",
+      ],
+      { write: "first" },
+    );
+    assert.ok(diagnostics.some((diagnostic) => diagnostic.reason === reason));
+  }
+  assert.ok(
+    engine
+      .validate(
+        [
+          "write",
+          { recipeId: "check", id: "bound", inputs: { typo: "write" } },
+        ],
+        { write: "first" },
+      )
+      .some((diagnostic) => diagnostic.kind === "unknown-input"),
+  );
+  assert.deepEqual(reads, []);
+
+  const result = await engine.run(
+    [
+      "write",
+      "check",
+      repeat,
+      "other",
+      { recipeId: "check", id: "bound", inputs: { source: "write" } },
+    ],
+    "/unused",
+    args,
+  );
+
+  assert.equal(result.report.status, "passed");
+  assert.deepEqual(reads, [
+    {
+      bound: "first",
+      all: { write: "first" },
+      first: "first",
+      last: "first",
+      at: "first",
+      latest: "first",
+    },
+    {
+      bound: "first",
+      all: { write: "first", repeat: "second" },
+      first: "first",
+      last: "second",
+      at: "first",
+      latest: "other",
+    },
+  ]);
+  assert.equal(result.state.Response, "other");
+  assert.deepEqual(
+    { ...result.statesByStep },
+    { write: "first", repeat: "second", other: "other" },
+  );
+  assert.equal(serializations, 3);
 });

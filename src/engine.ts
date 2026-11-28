@@ -23,7 +23,16 @@ type Diagnostic =
   | (StepIdentity &
       (
         | { kind: "unknown-recipe" | "duplicate-step-id" | "invalid-step-id" }
-        | { kind: "missing-state"; state: string; producers: string[] }
+        | {
+            kind: "missing-input" | "ambiguous-input" | "invalid-input-binding";
+            input: string;
+            state: string;
+            producers: string[];
+            producerId?: string;
+            reason?: "unknown" | "not-earlier" | "wrong-state" | "unavailable";
+          }
+        | { kind: "unknown-input"; input: string }
+        | { kind: "invalid-input-map" }
         | {
             kind: "invalid-arguments";
             issues: { path: string[]; code: string }[];
@@ -42,7 +51,7 @@ function describeRecipe({
   id,
   name,
   description,
-  dependsOn,
+  inputs,
   produces,
   args,
 }: RecipeDefinition) {
@@ -50,7 +59,9 @@ function describeRecipe({
     id,
     name,
     description,
-    dependsOn: dependsOn.map((state) => state.name),
+    inputs: Object.fromEntries(
+      Object.entries(inputs ?? {}).map(([name, state]) => [name, state.name]),
+    ),
     produces: produces?.name ?? null,
     ...(args && { argsSchema: describeArgs(args) }),
   };
@@ -70,7 +81,7 @@ export class EngineRegistrationError extends Error {}
 export class EngineDefinition {
   private readonly states: readonly AnyState[];
   private readonly recipes = new Map<string, RecipeDefinition>();
-  private readonly producers = new Map<AnyState, string[]>();
+  private readonly registeredStates = new Set<AnyState>();
 
   constructor({ states, recipes }: EngineOptions) {
     this.states = [...states];
@@ -82,26 +93,24 @@ export class EngineDefinition {
           `Duplicate state name: ${state.name}`,
         );
       names.add(state.name);
-      this.producers.set(state, []);
+      this.registeredStates.add(state);
     }
 
     for (const recipe of recipes) {
       if (this.recipes.has(recipe.id))
         throw new EngineRegistrationError(`Duplicate recipe ID: ${recipe.id}`);
 
-      const references = recipe.produces
-        ? [...recipe.dependsOn, recipe.produces]
-        : recipe.dependsOn;
+      const references = Object.values(recipe.inputs ?? {});
+      if (recipe.produces) references.push(recipe.produces);
 
       for (const state of references) {
-        if (!this.producers.has(state)) {
+        if (!this.registeredStates.has(state)) {
           throw new EngineRegistrationError(
             `Recipe ${recipe.id} references undeclared state: ${state.name}`,
           );
         }
       }
 
-      if (recipe.produces) this.producers.get(recipe.produces)!.push(recipe.id);
       this.recipes.set(recipe.id, Recipe(recipe));
     }
   }
@@ -132,14 +141,12 @@ export class EngineDefinition {
   prepareRun(steps: readonly Step[], args: ArgumentMap = {}) {
     const diagnostics: Diagnostic[] = [];
     const prepared: PreparedStep[] = [];
-    const available = new Set<AnyState>();
+    const available = new Map<string, AnyState>();
     const identities = identifySteps(steps);
-    const bareIds = new Set(
-      identities
-        .filter((step) => step.id === undefined)
-        .map((step) => step.recipeId),
+    const stepIds = new Map(
+      identities.map((step) => [step.id ?? step.recipeId, step]),
     );
-    const explicitIds = new Set<string>();
+    const seenIds = new Set<string>();
 
     if (args === null || typeof args !== "object" || Array.isArray(args)) {
       diagnostics.push({ kind: "invalid-argument-map" });
@@ -165,14 +172,13 @@ export class EngineDefinition {
       const { recipeId, id } = identity;
       const previousCount = diagnostics.length;
 
-      if (id !== undefined) {
-        if (typeof id !== "string" || id.length === 0) {
-          diagnostics.push({ ...identity, kind: "invalid-step-id" });
-        } else if (explicitIds.has(id) || bareIds.has(id)) {
-          diagnostics.push({ ...identity, kind: "duplicate-step-id" });
-        }
-        explicitIds.add(id);
+      const stepId = id ?? recipeId;
+      if (typeof stepId !== "string" || stepId.length === 0) {
+        diagnostics.push({ ...identity, kind: "invalid-step-id" });
+      } else if (seenIds.has(stepId)) {
+        diagnostics.push({ ...identity, kind: "duplicate-step-id" });
       }
+      seenIds.add(stepId);
 
       const recipe = this.recipes.get(recipeId);
       if (!recipe) {
@@ -180,15 +186,63 @@ export class EngineDefinition {
         continue;
       }
 
-      for (const state of new Set(recipe.dependsOn)) {
-        if (available.has(state)) continue;
+      const bindings = new Map<string, string>();
+      const step = steps[identity.index];
+      let supplied = typeof step === "string" ? undefined : step.inputs;
+      if (
+        supplied !== undefined &&
+        (!supplied || typeof supplied !== "object" || Array.isArray(supplied))
+      ) {
+        diagnostics.push({ ...identity, kind: "invalid-input-map" });
+        supplied = undefined;
+      }
 
-        diagnostics.push({
-          ...identity,
-          kind: "missing-state",
-          state: state.name,
-          producers: [...this.producers.get(state)!],
-        });
+      const definitions = recipe.inputs ?? {};
+      for (const input of Object.keys(supplied ?? {})) {
+        if (!Object.hasOwn(definitions, input)) {
+          diagnostics.push({ ...identity, kind: "unknown-input", input });
+        }
+      }
+
+      for (const [input, state] of Object.entries(definitions)) {
+        const producers = Array.from(available)
+          .filter(([, output]) => output === state)
+          .map(([id]) => id);
+
+        if (supplied && Object.hasOwn(supplied, input)) {
+          const producerId = supplied[input];
+          const producer = stepIds.get(producerId);
+          if (available.get(producerId) === state) {
+            bindings.set(input, producerId);
+          } else {
+            const reason = !producer
+              ? "unknown"
+              : producer.index >= identity.index
+                ? "not-earlier"
+                : this.recipes.get(producer.recipeId)?.produces !== state
+                  ? "wrong-state"
+                  : "unavailable";
+            diagnostics.push({
+              ...identity,
+              kind: "invalid-input-binding",
+              input,
+              state: state.name,
+              producers,
+              producerId,
+              reason,
+            });
+          }
+        } else if (producers.length === 1) {
+          bindings.set(input, producers[0]);
+        } else {
+          diagnostics.push({
+            ...identity,
+            kind: producers.length ? "ambiguous-input" : "missing-input",
+            input,
+            state: state.name,
+            producers,
+          });
+        }
       }
 
       let parsedArgs: unknown;
@@ -220,10 +274,10 @@ export class EngineDefinition {
       }
 
       if (diagnostics.length === previousCount && recipe.produces) {
-        available.add(recipe.produces);
+        available.set(stepId, recipe.produces);
       }
 
-      prepared.push({ identity, recipe, args: parsedArgs });
+      prepared.push({ identity, recipe, args: parsedArgs, bindings });
     }
 
     const valid = diagnostics.length === 0;

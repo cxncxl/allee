@@ -9,7 +9,6 @@ export const start = Allee.Recipe({
   id: "start",
   name: "Start",
   description: "Start the fixture",
-  dependsOn: [],
   produces: serverState,
   async execute(context) {
     const closed = () =>

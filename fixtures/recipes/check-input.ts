@@ -6,12 +6,12 @@ export const checkInput = Allee.Recipe({
   id: "check-input",
   name: "Check input",
   description: "Verify the fixture response against a supplied expectation",
-  dependsOn: [response],
+  inputs: { source: response },
   args: z.object({ expected: z.string().trim() }),
 
   async execute(context) {
     Allee.assert(
-      context.of(response) === context.args.expected,
+      context.inputs.source === context.args.expected,
       "Fixture response differed from the expectation",
     );
   },

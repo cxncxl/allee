@@ -25,13 +25,22 @@ export async function runSequence(
   const results: StepResult[] = [];
   let failed = false;
 
-  for (const { identity, recipe, args } of steps) {
+  for (const { identity, recipe, args, bindings } of steps) {
     if (failed) {
       results.push({ ...identity, status: "skipped" });
       continue;
     }
 
-    const context = new RunContext(outputDirectory, args, data);
+    const context = new RunContext(
+      outputDirectory,
+      args,
+      data,
+      Object.freeze(
+        Object.fromEntries(
+          Array.from(bindings, ([name, id]) => [name, values.get(id)!.payload]),
+        ),
+      ),
+    );
     let error = "Recipe execution failed";
     let phase: "execute" | "returned-state" | "state-payload" = "execute";
 
@@ -44,7 +53,11 @@ export async function runSequence(
         if (result?.state !== recipe.produces) throw new Error(error);
         phase = "state-payload";
         error = "Recipe returned an invalid state payload";
-        values.set(recipe.produces, recipe.produces.parse(result.payload));
+        values.set(identity.id ?? identity.recipeId, {
+          definition: recipe.produces,
+          recipeId: recipe.id,
+          payload: recipe.produces.parse(result.payload),
+        });
       } else if (result !== undefined) {
         throw new Error(error);
       }
@@ -75,17 +88,23 @@ export async function runSequence(
   }
 
   const state: Record<string, Json> = Object.create(null);
+  const statesByStep: Record<string, Json> = Object.create(null);
   const serializationErrors: string[] = [];
+  const latest = new Map(
+    Array.from(values, ([id, value]) => [value.definition, id]),
+  );
 
-  for (const [definition, payload] of values) {
+  for (const [id, { definition, payload }] of values) {
     if (!definition.exportEnabled) continue;
 
     try {
       const encoded = JSON.stringify(definition.exportValue(payload));
       if (encoded === undefined) throw new Error("Missing JSON value");
-      state[definition.name] = JSON.parse(encoded);
+      const serialized: Json = JSON.parse(encoded);
+      statesByStep[id] = serialized;
+      if (latest.get(definition) === id) state[definition.name] = serialized;
     } catch {
-      serializationErrors.push(definition.name);
+      serializationErrors.push(id);
     }
   }
 
@@ -112,5 +131,6 @@ export async function runSequence(
       cleanupErrors,
     },
     state,
+    statesByStep,
   };
 }

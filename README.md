@@ -18,11 +18,11 @@ When installed as a package, use `allee` in place of `node bin/allee.mjs`. Engin
 
 ## Author an engine
 
-Use `Allee.State` for named payloads with a Zod payload schema such as `z.object({ id: z.string() })`. Use `Allee.Recipe` to declare a stable ID, prerequisites in `dependsOn`, and an optional output in `produces`. Return the declared output with `state.with(payload)`, or return nothing for an assertion-only recipe. Default-export `Allee.Engine({ states, recipes })` from your engine module. The [fixture](fixtures/engine.ts) shows a complete engine.
+Use `Allee.State` for named payloads with a Zod payload schema such as `z.object({ id: z.string() })`. Use `Allee.Recipe` to declare a stable ID, named state prerequisites in `inputs`, and an optional output in `produces`. Return the declared output with `state.with(payload)`, or return nothing for an assertion-only recipe. Default-export `Allee.Engine({ states, recipes })` from your engine module. The [fixture](fixtures/engine.ts) shows a complete engine.
 
-A recipe reads available payloads with `context.of(state)`, writes artifacts under `context.outputDirectory`, and registers cleanup with `context.defer(callback)`. Use `Allee.ensure(condition, message)` for assertion messages intended for the report.
+A recipe reads its bound payloads through `context.inputs` and can read the latest payload for a state with `context.of(state)`, writes artifacts under `context.outputDirectory`, and registers cleanup with `context.defer(callback)`. Use `Allee.ensure(condition, message)` for assertion messages intended for the report.
 
-Each run starts with empty state and needs a new output directory. `report.json` records step outcomes, and `state.json` includes only payloads with explicit serializers. Recipes manage their own credentials. Keep credentials out of assertion messages, serializers, and artifacts.
+Each run starts with empty state and needs a new output directory. `report.json` records step outcomes, and `state.json` contains the latest payload per state type, and `states-by-step.json` contains payloads keyed by producer step ID. Both export only states with explicit serializers. Recipes manage their own credentials. Keep credentials out of assertion messages, serializers, and artifacts.
 
 ## Recipe arguments and diagnostics
 
@@ -45,3 +45,18 @@ To inspect one recipe, use its ID or exact display name. The command prints the 
 allee recipe get check-input -engine ./fixtures/engine.ts
 allee recipe get "Check input" -engine ./fixtures/engine.ts
 ```
+
+## Bind state to a producer
+
+A recipe with `inputs: { source: response }` reads its payload through `context.inputs.source`. Allee infers the binding when exactly one earlier step produces that state. With multiple candidates, bind the input to a specific step in the graph.
+
+```json
+[
+  "start",
+  { "recipeId": "check", "id": "first" },
+  { "recipeId": "check", "id": "second" },
+  { "recipeId": "check-input", "id": "verify-first", "inputs": { "source": "first" } }
+]
+```
+
+Each step has a unique ID. A bare step uses its recipe ID. For a recipe's output history, use `context.of(recipe).read()` to get a record keyed by step ID, or use `.at(id).read()`, `.first().read()`, or `.last().read()` for one payload.
