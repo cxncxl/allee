@@ -1,0 +1,33 @@
+{
+  "name": "allee",
+  "version": "1.0.0",
+  "description": "an end-to-end testing framework built for agents",
+  "main": "./dist/index.js",
+  "scripts": {
+    "test": "npm run build && node --test",
+    "build": "tsc",
+    "prepack": "npm run build"
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": "./dist/index.js",
+  "bin": {
+    "allee": "./bin/allee.mjs"
+  },
+  "engines": {
+    "node": ">=22.21.0"
+  },
+  "files": [
+    "dist",
+    "bin"
+  ],
+  "dependencies": {
+    "zod": "^4.5.4"
+  }
+}
