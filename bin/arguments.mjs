@@ -24,7 +24,7 @@ export function parseArguments([command, ...args]) {
 
   if (!Object.hasOwn(flagsByCommand, command)) {
     throw new CliError(
-      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>\n       allee search -engine <module> -query <text> [-only-states|-only-recipes]",
+      "Usage: allee <list|validate|run> -engine <module> [-steps <JSON array>] [-output <directory>] [-args <JSON object>]\n       allee recipe get <name or id> -engine <module>\n       allee search -engine <module> -query <text> [-only-states|-only-recipes] [-k <count>]",
     );
   }
 
@@ -45,7 +45,9 @@ export function parseArguments([command, ...args]) {
   const allowed =
     command === "validate" || command === "run"
       ? [...required, "-args"]
-      : required;
+      : command === "search"
+        ? [...required, "-k"]
+        : required;
   const flags = new Map();
 
   const switches =
@@ -82,6 +84,15 @@ export function parseArguments([command, ...args]) {
   const query = flags.get("-query")?.trim();
   if (command === "search" && !query)
     throw new CliError("-query must not be empty");
+
+  const rawK = flags.get("-k");
+  const k = rawK === undefined ? undefined : Number(rawK);
+  if (
+    rawK !== undefined &&
+    (!/^\d+$/.test(rawK) || !Number.isSafeInteger(k) || k < 1)
+  ) {
+    throw new CliError("-k must be a positive integer");
+  }
 
   let steps;
   if (flags.has("-steps")) {
@@ -138,6 +149,7 @@ export function parseArguments([command, ...args]) {
   return {
     indexAction,
     query,
+    k,
     kind: flags.has("-only-states")
       ? "state"
       : flags.has("-only-recipes")

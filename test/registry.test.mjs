@@ -200,9 +200,17 @@ test("search ranks exact cosine matches and filters without querying a stale ind
     /must not be empty/,
   );
 
+  assert.deepEqual((await run("-only-recipes", "-k", "1")).results, [
+    results[0],
+  ]);
+  assert.deepEqual((await run("-k", "10")).results, results);
+  for (const invalid of ["0", "-1", "1.5", "abc", "9007199254740992"]) {
+    assert.throws(() => run("-k", invalid), /positive integer/);
+  }
+
   queryVector = [1];
   await assert.rejects(run(), /invalid query vector/);
   digest = "changed";
   await assert.rejects(run(), /stale.*model-changed/);
-  assert.equal(queries, 4);
+  assert.equal(queries, 6);
 });

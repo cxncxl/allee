@@ -7,7 +7,7 @@ import { modelDigest, readVerifiedIndex, validVectors } from "./registry.mjs";
 
 export async function searchIndex(
   engine,
-  { enginePath, query, kind },
+  { enginePath, query, kind, k = 5 },
   { cwd = process.cwd(), ollama = createOllama() } = {},
 ) {
   const { result, database, metadata } = await readVerifiedIndex(
@@ -66,10 +66,10 @@ export async function searchIndex(
       .prepare(
         `
       SELECT id, name, kind, cosine_score(vector) AS score
-      FROM entries ${filter} ORDER BY score DESC, rowid
+      FROM entries ${filter} ORDER BY score DESC, rowid LIMIT ?
     `,
       )
-      .all(...parameters);
+      .all(...parameters, k);
     return { results: results.map((row) => ({ ...row })) };
   } finally {
     database.close();

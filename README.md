@@ -90,9 +90,9 @@ Refresh generates local embeddings from the names, IDs, and descriptions in the 
 ```sh
 allee search -engine ./fixtures/engine.ts -query "verify an HTTP response"
 allee search -engine ./fixtures/engine.ts -query "running server" -only-states
-allee search -engine ./fixtures/engine.ts -query "check output" -only-recipes
+allee search -engine ./fixtures/engine.ts -query "check output" -only-recipes -k 3
 ```
 
-Search checks the index for staleness and ranks all matching entries by cosine similarity. Results include the ID, name, kind, and score. Use a recipe ID with `allee recipe get` to inspect the schema and input states.
+Search checks the index for staleness and ranks matching entries by cosine similarity and returns up to five results by default. Use `-k <count>` to override the limit. Results include the ID, name, kind, and score. Use a recipe ID with `allee recipe get` to inspect the schema and input states.
 
 Search uses an exact cosine-similarity scan of the SQLite index via the built-in Node SQLite module. If you have a JSON index from an earlier version, change `indexPath` to a `.sqlite` path and run `index refresh`. As registries grow, benchmark search latency and evaluate a vector database with approximate nearest neighbor (ANN) indexing. Compare recall against the exact scan before switching.
